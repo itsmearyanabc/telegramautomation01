@@ -43,8 +43,10 @@
             font-size: 2rem;
             font-weight: 600;
             background: linear-gradient(to right, #38bdf8, #818cf8);
+            background-clip: text;
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
+            color: transparent;
         }
 
         .status-badge {
@@ -207,6 +209,7 @@
                         <h2>Control Center</h2>
                         <button type="button" id="startBtn" class="btn btn-primary" onclick="startBot()" {{ 'disabled' if bot_running }}>Start Automation</button>
                         <button type="button" id="stopBtn" class="btn btn-stop" onclick="stopBot()" {{ 'disabled' if not bot_running }}>Stop Bot</button>
+                        <button type="button" class="btn" style="margin-top:10px;background:#f59e0b;color:#000;" onclick="clearSessions()">🔑 Clear Sessions (Re-login)</button>
                     </div>
                     <div style="flex: 2;">
                         <h2>Live Output</h2>
@@ -231,6 +234,16 @@
         }
 
         async function startBot() {
+            // AUTO-SAVE before starting so config.py always matches the form
+            const form = document.getElementById('configForm');
+            const formData = new FormData(form);
+            const saveRes = await fetch('/save', { method: 'POST', body: formData });
+            const saveData = await saveRes.json();
+            if (saveData.status !== 'success') {
+                alert('Failed to save config: ' + saveData.message);
+                return;
+            }
+
             const res = await fetch('/start', { method: 'POST' });
             const data = await res.json();
             if (data.status === 'success') {
@@ -246,6 +259,13 @@
             if (data.status === 'success') {
                 location.reload();
             }
+        }
+
+        async function clearSessions() {
+            if (!confirm('This will delete all saved login sessions. The bot will ask for OTP again on next start. Continue?')) return;
+            const res = await fetch('/clear_sessions', { method: 'POST' });
+            const data = await res.json();
+            alert(data.message);
         }
 
         // Auto-refresh logs

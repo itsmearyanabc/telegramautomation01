@@ -1,7 +1,7 @@
 import os
 import json
 import subprocess
-import time
+import shutil
 import sys
 from flask import Flask, render_template, request, jsonify
 
@@ -23,16 +23,27 @@ def load_config():
 def save_config(config):
     with open(CONFIG_FILE, "w") as f:
         json.dump(config, f, indent=4)
-    with open("targets.txt", "w") as f:
-        f.write(config["targets"])
+    
+    # Clean target lines: normalize line endings
+    raw_targets = config["targets"]
+    # Split by any combination of \r\n, \r, or \n
+    target_lines = [t.strip() for t in raw_targets.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    clean_targets = [t for t in target_lines if t]
+    
+    with open("targets.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(clean_targets) + "\n")
+    
+    # Generate a unique session name based on phone number
+    phone_str = str(config['phone']).replace('+', '').replace(' ', '').replace('-', '')
+    
+    # Handle source_channel (if it's digits, it's an ID)
+    sc = config['source_channel']
+    if sc.lstrip('-').isdigit():
+        sc_val = sc
+    else:
+        sc_val = f"'{sc}'"
+        
     with open("config.py", "w") as f:
-        # We handle source_channel carefully (if it's digits, it's an ID)
-        sc = config['source_channel']
-        if sc.lstrip('-').isdigit():
-            sc_val = sc
-        else:
-            sc_val = f"'{sc}'"
-            
         f.write(f"""# AUTO-GENERATED CONFIG
 MOCK_MODE = False
 ACCOUNTS = [{{
@@ -40,7 +51,7 @@ ACCOUNTS = [{{
     "api_id": {config['api_id'] or 0},
     "api_hash": "{config['api_hash']}",
     "phone": "{config['phone']}",
-    "session_name": "sessions/admin_session"
+    "session_name": "sessions/session_{phone_str}"
 }}]
 SOURCE_CHANNEL = {sc_val}
 MIN_DELAY = {config['min_delay']}
@@ -86,8 +97,13 @@ def start_bot():
         return jsonify({"status": "error", "message": "Bot is already running!"})
     
     try:
-        # Start the bot. We don't capture stdout here to avoid pipe-clogging.
-        # The bot writes to its own log file which we read.
+        # Clear Python cache to ensure fresh config is loaded
+        cache_dir = "__pycache__"
+        if os.path.exists(cache_dir):
+            shutil.rmtree(cache_dir)
+        
+        # Start the bot in a new console window.
+        # The bot's main.py now has input() at the end so the window won't close.
         BOT_PROCESS = subprocess.Popen([sys.executable, "main.py"], 
                                       creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
         return jsonify({"status": "success", "message": "Bot launched in a new window!"})
@@ -108,6 +124,16 @@ def stop_bot():
         except Exception as e:
             return jsonify({"status": "error", "message": str(e)})
     return jsonify({"status": "error", "message": "Bot is not running."})
+
+@app.route("/clear_sessions", methods=["POST"])
+def clear_sessions():
+    """Delete all session files so the bot asks for a fresh login."""
+    sessions_dir = "sessions"
+    if os.path.exists(sessions_dir):
+        shutil.rmtree(sessions_dir)
+        os.makedirs(sessions_dir, exist_ok=True)
+        return jsonify({"status": "success", "message": "Session files cleared! Bot will ask for OTP on next start."})
+    return jsonify({"status": "success", "message": "No sessions to clear."})
 
 @app.route("/logs")
 def get_logs():
